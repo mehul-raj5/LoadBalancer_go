@@ -1,10 +1,8 @@
 package main
 
 import (
-	"container/heap"
 	"log"
 	"net/http"
-	"sync"
 
 	"github.com/redis/go-redis/v9"
 )
@@ -15,42 +13,47 @@ type Item struct {
 	index  int
 }
 
-var mutex sync.Mutex
-
-type ServerHeap []*Item
-
-func (h ServerHeap) Len() int { return len(h) }
-
-func (h ServerHeap) Less(i, j int) bool {
-	return h[i].NConn < h[j].NConn
+type Server struct {
+	handler  http.Handler
+	inflight int64
 }
 
-func (h ServerHeap) Swap(i, j int) {
-	h[i], h[j] = h[j], h[i]
-	h[i].index = i
-	h[j].index = j
-}
+// var mutex sync.Mutex
 
-func (h *ServerHeap) Push(x any) {
-	item := x.(*Item)
-	item.index = len(*h)
-	*h = append(*h, item)
-}
+// type ServerHeap []*Item
 
-func (h *ServerHeap) Pop() any {
-	old := *h
-	n := len(old)
-	item := old[n-1]
-	old[n-1] = nil
-	item.index = -1
-	*h = old[:n-1]
-	return item
-}
+// func (h ServerHeap) Len() int { return len(h) }
+
+// func (h ServerHeap) Less(i, j int) bool {
+// 	return h[i].NConn < h[j].NConn
+// }
+
+// func (h ServerHeap) Swap(i, j int) {
+// 	h[i], h[j] = h[j], h[i]
+// 	h[i].index = i
+// 	h[j].index = j
+// }
+
+// func (h *ServerHeap) Push(x any) {
+// 	item := x.(*Item)
+// 	item.index = len(*h)
+// 	*h = append(*h, item)
+// }
+
+// func (h *ServerHeap) Pop() any {
+// 	old := *h
+// 	n := len(old)
+// 	item := old[n-1]
+// 	old[n-1] = nil
+// 	item.index = -1
+// 	*h = old[:n-1]
+// 	return item
+// }
 
 //review atomic operations again
 //add max concurrent request per server
 //add health checks by pinging every server after a certain time period
-//
+//can also add pinging functionality
 
 func main() {
 	rdb := redis.NewClient(&redis.Options{
@@ -79,21 +82,23 @@ func main() {
 	// }
 
 	//push both connection into the pq along with a 0 {0, conn} to sort the conns based on least connections
-	h := &ServerHeap{}
-	heap.Init(h)
-	heap.Push(h, &Item{
-		NConn:  0,
-		server: Server1Handler{},
-	})
+	// h := &ServerHeap{}
+	// heap.Init(h)
+	// heap.Push(h, &Item{
+	// 	NConn:  0,
+	// 	server: Server1Handler{},
+	// })
 
-	heap.Push(h, &Item{
-		NConn:  0,
-		server: Server2Handler{},
-	})
+	// heap.Push(h, &Item{
+	// 	NConn:  0,
+	// 	server: Server2Handler{},
+	// })
 
 	mux := http.NewServeMux()
-	mux.Handle("/hello", RateLimiter{rdb: rdb, next: LoadBalancer{ListServer: h}})
+	mux.Handle("/hello", RateLimiter{rdb: rdb, next: LoadBalancer{servers: []*Server{
+		{handler: Server1Handler{}},
+		{handler: Server2Handler{}},
+	}}})
 	http.ListenAndServe(":8080", mux)
 
-	//can also add pinging functionality
 }

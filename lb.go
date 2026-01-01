@@ -1,9 +1,10 @@
 package main
 
 import (
-	"container/heap"
 	"fmt"
+	"math"
 	"net/http"
+	"sync/atomic"
 	"time"
 )
 
@@ -19,33 +20,34 @@ type Server2Handler struct{}
 
 func (h Server2Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintln(w, "request has reached server 2")
-	time.Sleep(1 * time.Second)	
+	time.Sleep(1 * time.Second)
 	fmt.Fprintln(w, "Hello from server 2")
 }
 
 type LoadBalancer struct {
 	// pq of connections to server
-	ListServer *ServerHeap
+	servers []*Server
 }
 
-func (lb LoadBalancer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	fmt.Fprintln(w, "Your request has reached the LoadBalancer")
+func (lb *LoadBalancer) pickServer() *Server {
+	var chosen *Server
+	minLoad := int64(math.MaxInt64)
 
-	mutex.Lock()
+	for _, s := range lb.servers {
+		load := atomic.LoadInt64(&s.inflight)
+		if load < minLoad {
+			minLoad = load
+			chosen = s
+		}
+	}
+	return chosen
+}
 
-	item := (*lb.ListServer)[0]
-	item.NConn++
-	heap.Fix(lb.ListServer, item.index)
+func (lb *LoadBalancer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	server := lb.pickServer()
 
-	mutex.Unlock()
+	atomic.AddInt64(&server.inflight, 1)
+	defer atomic.AddInt64(&server.inflight, -1)
 
-	defer func(it *Item) {
-		mutex.Lock()
-		it.NConn--
-		heap.Fix(lb.ListServer, it.index)
-		mutex.Unlock()
-	}(item)
-
-	item.server.ServeHTTP(w, r)
-
+	server.handler.ServeHTTP(w, r)
 }
